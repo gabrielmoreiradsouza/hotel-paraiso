@@ -8,6 +8,15 @@ import {
   isEvolutionConfigured,
 } from './evolution-messages';
 import { listAttributions } from './attribution-store';
+import {
+  ARTAX_CALL_SPACING_MS,
+  CANAL_MOTOR_ARTAX,
+  CANAL_PLATAFORMA,
+  canalDaReserva,
+  dataDeEntrada,
+  fetchBookingSituations,
+  type BookingSituation,
+} from './booking-status';
 import { withRedis } from './redis';
 import {
   PROBABLE_WINDOW_MS,
@@ -36,8 +45,6 @@ import { getWhatsAppClicks, isTestClick, listWhatsAppClicksSince } from './whats
  * 14 dias perdia a metade mais antiga (e com ela reservas vindas do WhatsApp). Margem de ~20%;
  * se não bastar, `completo.artax` sai false.
  */
-/** Espaço entre chamadas do relatório à Artax: ≤40 req/min, o resto da cota fica pro site. */
-const ARTAX_CALL_SPACING_MS = 1500;
 /**
  * Período máximo síncrono: 21 dias ≈ 33 páginas + detalhes, espaçados, cabem nos 100 s
  * que o Cloudflare espera pela rota.
@@ -51,10 +58,6 @@ export function artaxPagesFor(days: number): number {
 const MAX_DETAILS = 25;
 const MAX_KNOWN_CHAT_CHECKS = 40;
 const CACHE_TTL_SECONDS = 30 * 60;
-
-export const CANAL_PLATAFORMA = 'Plataforma (hotelparaiso.moreirads.cloud)';
-export const CANAL_MOTOR_ARTAX = 'Site (motor Artax)';
-const PROVIDER_PLATAFORMA = 'API Artaxnet';
 
 export interface CanalRow {
   reservas: number;
@@ -89,14 +92,12 @@ function phonesOf(booking: Record<string, unknown>): string[] {
     .filter((d) => d.length >= 10);
 }
 
-type ArtaxScanned = FunnelBooking & { provider: string };
-
 async function scanArtaxBookings(
   sinceMs: number,
   maxPages: number
-): Promise<{ bookings: ArtaxScanned[]; complete: boolean }> {
+): Promise<{ bookings: FunnelBooking[]; complete: boolean }> {
   const client = getArtaxClient();
-  const bookings: ArtaxScanned[] = [];
+  const bookings: FunnelBooking[] = [];
 
   for (let page = 1; page <= maxPages; page++) {
     // Espaço entre páginas: o relatório usa no máximo ~40 req/min e deixa o resto da cota
@@ -121,7 +122,9 @@ async function scanArtaxBookings(
         phones: phonesOf(row),
         codes: extractWhatsAppCodes(typeof row['comment'] === 'string' ? row['comment'] : ''),
         value: null,
-        provider: typeof row['provider'] === 'string' && row['provider'] ? row['provider'] : '?',
+        checkin: dataDeEntrada(row['checkin']),
+        // Provider cru; vira canal em `generate`, quando a origem gravada é conhecida.
+        canal: typeof row['provider'] === 'string' && row['provider'] ? row['provider'] : '?',
       });
     }
 
@@ -165,8 +168,20 @@ export function buildWhatsAppReport(days: number): Promise<WhatsAppReport> {
   return job;
 }
 
+/**
+ * Consulta de situação por id, na mesma fila do relatório: as duas leituras em paralelo
+ * somariam ~80 req/min pedidas à Artax (DR-001).
+ */
+export function buildBookingStatus(ids: number[]): Promise<Record<string, BookingSituation>> {
+  const job = lane.then(() => fetchBookingSituations(ids));
+  lane = job.catch((err: unknown) => {
+    console.error('[booking-status] consulta falhou:', err);
+  });
+  return job;
+}
+
 async function generate(days: number): Promise<WhatsAppReport> {
-  const cacheKey = `wa:report:v6:${days}`;
+  const cacheKey = `wa:report:v7:${days}`;
   const cached = await withRedis(async (redis) => redis.get(cacheKey), null as string | null);
   if (cached) {
     try {
@@ -239,49 +254,42 @@ async function generate(days: number): Promise<WhatsAppReport> {
   for (const chat of candidates.slice(MAX_KNOWN_CHAT_CHECKS)) knownChats.add(chat.chat);
 
   const input = { clicks, clicksByCode, messages, knownChats };
-  const firstPass = analyzeFunnel({ ...input, bookings: artax.bookings });
+  // Canal antes do casamento: reserva feita pela plataforma não pode virar reserva do WhatsApp.
+  const attrs = await listAttributions(artax.bookings.map((b) => String(b.booking_id)));
+  const scanned = artax.bookings.map((b) => ({
+    ...b,
+    canal: canalDaReserva(b.canal, Boolean(attrs[String(b.booking_id)])),
+  }));
+  const firstPass = analyzeFunnel({ ...input, bookings: scanned });
 
   // Valor só das reservas que casaram — poupa a cota da Artax.
   const matchedIds = firstPass.conversas
     .map((c) => c.booking_id)
     .filter((id): id is number => id !== null);
 
-  // Canal: a plataforma cria reservas pela API (provider "API Artaxnet") e grava a origem
-  // no Redis (attr:{id}) — qualquer um dos dois basta, porque a origem pode faltar
-  // (localStorage bloqueado, Redis fora). "Site" é o motor da própria Artax.
-  const attrs = await listAttributions(artax.bookings.map((b) => String(b.booking_id)));
-  const canalDe = (b: ArtaxScanned) =>
-    attrs[String(b.booking_id)] || b.provider === PROVIDER_PLATAFORMA
-      ? CANAL_PLATAFORMA
-      : b.provider === 'Site'
-        ? CANAL_MOTOR_ARTAX
-        : b.provider;
-  const comValor = (b: ArtaxScanned) => {
-    const canal = canalDe(b);
-    return canal === CANAL_PLATAFORMA || canal === CANAL_MOTOR_ARTAX;
-  };
+  const comValor = (b: FunnelBooking) =>
+    b.canal === CANAL_PLATAFORMA || b.canal === CANAL_MOTOR_ARTAX;
 
   const detailIds = [
-    ...new Set([...matchedIds, ...artax.bookings.filter(comValor).map((b) => b.booking_id)]),
+    ...new Set([...matchedIds, ...scanned.filter(comValor).map((b) => b.booking_id)]),
   ];
   const values = new Map<number, number | null>();
   for (const [i, id] of detailIds.slice(0, MAX_DETAILS).entries()) {
     if (i > 0) await new Promise((resolve) => setTimeout(resolve, ARTAX_CALL_SPACING_MS));
     values.set(id, await bookingValue(id));
   }
-  const bookings = artax.bookings.map((b) => ({ ...b, value: values.get(b.booking_id) ?? null }));
+  const bookings = scanned.map((b) => ({ ...b, value: values.get(b.booking_id) ?? null }));
 
   const reservas_por_canal: Record<string, CanalRow> = {};
   for (const b of bookings) {
-    const canal = canalDe(b);
-    const row = (reservas_por_canal[canal] ??= { reservas: 0, valor: comValor(b) ? 0 : null });
+    const row = (reservas_por_canal[b.canal] ??= { reservas: 0, valor: comValor(b) ? 0 : null });
     row.reservas++;
     if (row.valor !== null) row.valor += b.value ?? 0;
   }
 
   const reservas_plataforma_por_variante: WhatsAppReport['reservas_plataforma_por_variante'] = {};
   for (const b of bookings) {
-    if (canalDe(b) !== CANAL_PLATAFORMA) continue;
+    if (b.canal !== CANAL_PLATAFORMA) continue;
     const variant = attrs[String(b.booking_id)]?.ab_variant ?? 'sem_variante';
     const row = (reservas_plataforma_por_variante[variant] ??= {
       reservas: 0,

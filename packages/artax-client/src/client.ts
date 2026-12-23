@@ -292,9 +292,11 @@ export class ArtaxClient {
 
         const response = await fetch(`${this.baseUrl}${path}`, init);
 
+        // 404 ("Booking not found") não é falha da API: ids inexistentes não podem abrir o
+        // circuito e derrubar as reservas do site. Também não zera falhas reais já contadas.
         if (!response.ok) {
           const errorBody = await response.text().catch(() => '');
-          this.circuitBreaker.recordFailure();
+          if (response.status !== 404) this.circuitBreaker.recordFailure();
           throw new ArtaxApiError(response.status, `Artax API error: ${response.status}`, {
             path,
             method,

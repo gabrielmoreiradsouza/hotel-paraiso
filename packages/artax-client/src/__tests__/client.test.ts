@@ -53,6 +53,20 @@ describe('ArtaxClient integration (MSW)', () => {
     spy.mockRestore();
   });
 
+  it('404 repetido não abre o circuit breaker', async () => {
+    mockServer.use(
+      http.get('https://artaxnet.com/pms-api/v1/booking/:id', () =>
+        HttpResponse.json({ error: 'Booking not found' }, { status: 404 })
+      )
+    );
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (let i = 0; i < 6; i++) {
+      await expect(client.getBooking(999)).rejects.toMatchObject({ status: 404 });
+    }
+    spy.mockRestore();
+    await expect(client.listBookings()).resolves.toBeDefined();
+  });
+
   it('gets booking by ID', async () => {
     const booking = await client.getBooking(100);
     expect(booking.booking_id).toBe(100);

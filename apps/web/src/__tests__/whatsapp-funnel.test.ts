@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { WaMessage } from '../lib/evolution-messages';
 import { parseRecord } from '../lib/evolution-messages';
 import { analyzeFunnel, codeInMessage, isOffer, toBrasiliaIso } from '../lib/whatsapp-funnel';
+import { CANAL_PLATAFORMA } from '../lib/booking-status';
 import type { WhatsAppClick } from '../lib/whatsapp-leads';
 
 /** ADR-0012 — funil clique → conversa → oferta → reserva. */
@@ -88,9 +89,19 @@ describe('analyzeFunnel', () => {
       phones: ['31 99999-8888'],
       codes: [],
       value: 330,
+      checkin: '2026-10-25',
+      canal: 'Whatsapp',
     },
     // Mesmo telefone, mas criada antes do contato → não casa.
-    { booking_id: 2, createdAt: min(-60), phones: ['31977776666'], codes: [], value: 100 },
+    {
+      booking_id: 2,
+      createdAt: min(-60),
+      phones: ['31977776666'],
+      codes: [],
+      value: 100,
+      checkin: '2026-10-25',
+      canal: 'Whatsapp',
+    },
   ];
 
   const result = analyzeFunnel({
@@ -133,7 +144,17 @@ describe('analyzeFunnel', () => {
       clicksByCode: { '7KQ3': clicks[0] as WhatsAppClick },
       messages: [msg('c1@lid', min(1), false, 'Código: S-7KQ3')],
       knownChats: new Set(),
-      bookings: [{ booking_id: 9, createdAt: min(60), phones: [], codes: ['7KQ3'], value: 200 }],
+      bookings: [
+        {
+          booking_id: 9,
+          createdAt: min(60),
+          phones: [],
+          codes: ['7KQ3'],
+          value: 200,
+          checkin: '2026-10-25',
+          canal: 'Whatsapp',
+        },
+      ],
     });
     expect(viaCode.total).toMatchObject({ reservas: 1, valor: 200 });
   });
@@ -174,6 +195,8 @@ describe('analyzeFunnel', () => {
       phones: ['31988887777'],
       codes: [],
       value: 1,
+      checkin: '2026-10-25',
+      canal: 'Whatsapp',
     };
     const earlier = {
       booking_id: 10,
@@ -181,6 +204,8 @@ describe('analyzeFunnel', () => {
       phones: ['31988887777'],
       codes: [],
       value: 2,
+      checkin: '2026-10-25',
+      canal: 'Whatsapp',
     };
     const tooLate = {
       booking_id: 30,
@@ -188,15 +213,57 @@ describe('analyzeFunnel', () => {
       phones: ['31988887777'],
       codes: [],
       value: 3,
+      checkin: '2026-10-25',
+      canal: 'Whatsapp',
     };
     expect(
       analyzeFunnel({ ...base, bookings: [later, tooLate, earlier] }).conversas[0]?.booking_id
     ).toBe(10);
-    const coded = { booking_id: 40, createdAt: min(800), phones: [], codes: ['CCC4'], value: 4 };
+    const coded = {
+      booking_id: 40,
+      createdAt: min(800),
+      phones: [],
+      codes: ['CCC4'],
+      value: 4,
+      checkin: '2026-10-25',
+      canal: 'Whatsapp',
+    };
     expect(analyzeFunnel({ ...base, bookings: [earlier, coded] }).conversas[0]?.booking_id).toBe(
       40
     );
     expect(analyzeFunnel({ ...base, bookings: [tooLate] }).total.reservas).toBe(0);
+  });
+});
+
+describe('reserva feita pela plataforma', () => {
+  const k = click('DDD5', min(0), 'hrp_regional', 'B');
+  const base = {
+    clicks: [k],
+    clicksByCode: { DDD5: k },
+    messages: [msg('c@lid', min(1), false, 'Código: S-DDD5', '5531988887777')],
+    knownChats: new Set<string>(),
+  };
+  const doSite = {
+    booking_id: 50,
+    createdAt: min(60),
+    phones: ['31988887777'],
+    codes: ['DDD5'],
+    value: 155,
+    checkin: '2026-10-21',
+    canal: CANAL_PLATAFORMA,
+  };
+
+  it('não vira reserva do WhatsApp, nem por telefone nem por código', () => {
+    const r = analyzeFunnel({ ...base, bookings: [doSite] });
+    expect(r.conversas[0]).toMatchObject({ booking_id: null, gclid: null });
+    expect(r.total).toMatchObject({ reservas: 0, valor: 0 });
+    expect(r.por_variante['B']).toMatchObject({ reservas: 0, valor: 0 });
+  });
+
+  it('não impede que uma reserva seguinte da recepção case', () => {
+    const recepcao = { ...doSite, booking_id: 51, createdAt: min(90), canal: 'Whatsapp' };
+    const r = analyzeFunnel({ ...base, bookings: [doSite, recepcao] });
+    expect(r.conversas[0]?.booking_id).toBe(51);
   });
 });
 
@@ -218,7 +285,17 @@ describe('dados para importar a reserva no Google Ads', () => {
         msg('b@lid', min(2), false, 'Código: S-GC34'),
       ],
       knownChats: new Set(),
-      bookings: [{ booking_id: 77, createdAt: min(40), phones: [], codes: ['GC72'], value: 400 }],
+      bookings: [
+        {
+          booking_id: 77,
+          createdAt: min(40),
+          phones: [],
+          codes: ['GC72'],
+          value: 400,
+          checkin: '2026-10-25',
+          canal: 'Whatsapp',
+        },
+      ],
     });
     const comReserva = r.conversas.find((c) => c.code === 'S-GC72');
     expect(comReserva).toMatchObject({
@@ -226,11 +303,15 @@ describe('dados para importar a reserva no Google Ads', () => {
       booking_value: 400,
       gclid: 'Cj0KCQ-teste',
       booking_created_at: '2026-10-20T09:40:00-03:00',
+      booking_checkin: '2026-10-25',
+      booking_canal: 'Whatsapp',
     });
     expect(r.conversas.find((c) => c.code === 'S-GC34')).toMatchObject({
       booking_id: null,
       gclid: null,
       booking_created_at: null,
+      booking_checkin: null,
+      booking_canal: null,
     });
   });
 
