@@ -1,4 +1,5 @@
 import type { WaMessage } from './evolution-messages';
+import { CANAL_PLATAFORMA } from './booking-status';
 import type { WhatsAppClick } from './whatsapp-leads';
 
 /**
@@ -13,7 +14,8 @@ import type { WhatsAppClick } from './whatsapp-leads';
  * - Oferta: o hotel respondeu com valor, tarifa, disponibilidade ou link.
  * - Reserva: reserva na Artax com o mesmo telefone (últimos 8 dígitos, imune ao 9º dígito
  *   que o WhatsApp às vezes omite) ou com o código na observação, criada até 14 dias
- *   depois do primeiro contato.
+ *   depois do primeiro contato. Reserva feita pela plataforma (site) não casa: ela já conta
+ *   como conversão do site, e ligá-la à conversa contaria a mesma reserva duas vezes.
  */
 
 export type Origem = 'hrp_regional' | 'hrp_local' | 'google_organico' | 'direto' | 'outros';
@@ -57,6 +59,10 @@ export interface FunnelBooking {
   phones: string[];
   codes: string[];
   value: number | null;
+  /** Data de entrada (`AAAA-MM-DD`). */
+  checkin: string | null;
+  /** Procedência na Artax, já traduzida por `canalDaReserva`. */
+  canal: string;
 }
 
 export interface Conversation {
@@ -72,6 +78,10 @@ export interface Conversation {
   booking_value: number | null;
   /** Criação da reserva na Artax, horário de Brasília (`2026-10-27T16:40:00-03:00`). */
   booking_created_at: string | null;
+  /** Data de entrada da reserva (`AAAA-MM-DD`). */
+  booking_checkin: string | null;
+  /** Canal da reserva na Artax ("Whatsapp", "Telefone"...). Nunca a plataforma. */
+  booking_canal: string | null;
   /** gclid do clique, só em conversa que virou reserva — importação offline no Google Ads. */
   gclid: string | null;
   click_found: boolean;
@@ -227,6 +237,7 @@ export function analyzeFunnel(input: {
     const inWindow = input.bookings
       .filter(
         (b) =>
+          b.canal !== CANAL_PLATAFORMA &&
           !usedBookings.has(b.booking_id) &&
           b.createdAt >= from &&
           b.createdAt <= from + BOOKING_WINDOW_MS
@@ -260,6 +271,8 @@ export function analyzeFunnel(input: {
       booking_id: booking?.booking_id ?? null,
       booking_value: booking?.value ?? null,
       booking_created_at: booking ? toBrasiliaIso(booking.createdAt) : null,
+      booking_checkin: booking?.checkin ?? null,
+      booking_canal: booking?.canal ?? null,
       gclid: (booking && click?.origem.gclid) || null,
       click_found: Boolean(click),
     };

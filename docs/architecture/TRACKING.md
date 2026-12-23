@@ -152,7 +152,14 @@ quando o visitante já escolheu no /reservar, e `origem` (cópia de `hp_origem`:
 campaign, term, content, gclid). O servidor grava em `wa:click:{CODE}` e o relatório
 `GET /api/admin/whatsapp-report?days=7` cruza com o histórico da instância HRP na Evolution
 (conversa com código, provável site, oferta, tempo de resposta) e com as reservas da Artax
-(telefone ou código na observação, até 14 dias).
+(telefone ou código na observação, até 14 dias). Reserva feita pela plataforma não casa com a
+conversa: ela já conta como conversão do site. Cada conversa com reserva traz `booking_checkin` e
+`booking_canal`.
+
+`GET /api/admin/booking-status?ids=1,2` (mesmo token de leitura, máximo 20 ids) devolve
+`{"reservas": {"1": {"status", "checkin", "canal"}}}` direto da Artax. `status`: `pre_reserva`,
+`ativa`, `hospedado`, `finalizada`, `cancelada`, `no_show`. Id inexistente fica fora do objeto;
+Artax fora do ar responde 502.
 
 ## Teste A/B da home (ADR-0013)
 

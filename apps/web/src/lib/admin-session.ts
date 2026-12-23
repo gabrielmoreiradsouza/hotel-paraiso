@@ -101,7 +101,8 @@ export async function isAdminAuthed(): Promise<boolean> {
  *
  * Serve a leitores sem sessão (agendamento semanal, outra sessão de IA) sem entregar a
  * senha do admin. Segredo próprio (`REPORT_READ_TOKEN`), então vazar ou trocar um não
- * afeta o outro. Só a rota do relatório aceita — nunca usar em rota que escreve.
+ * afeta o outro. Só as rotas de leitura
+ * `whatsapp-report` e `booking-status` aceitam — nunca usar em rota que escreve.
  */
 const BearerSchema = z
   .string()

@@ -37,7 +37,8 @@ fontes, sem persistir conversa nem telefone:
    clique órfão = "provável site". Resposta do hotel com R$/tarifa/diária/disponibilidade/link =
    oferta. Tempo até a primeira resposta e conversas sem resposta.
 3. Reservas da Artax criadas até 14 dias após o contato, casadas pelo telefone (últimos 8
-   dígitos) ou pelo código na observação. Canceladas não contam.
+   dígitos) ou pelo código na observação. Canceladas não contam. Reservas feitas pela
+   plataforma também não (ajuste de 2026-12-23): já contam pela tag do site.
 
 O relatório mostra só os 4 últimos dígitos do telefone; cache de 30 min (`wa:report:v2:{dias}`).
 
