@@ -5,6 +5,7 @@ import {
   EvolutionError,
   chatHasMessageBefore,
   fetchMessagesSince,
+  isInstanceConnected,
   isEvolutionConfigured,
 } from './evolution-messages';
 import { listAttributions } from './attribution-store';
@@ -196,9 +197,10 @@ async function generate(days: number): Promise<WhatsAppReport> {
   const now = Date.now();
   const sinceMs = now - days * 86_400_000;
 
-  const [allClicks, evo, artax] = await Promise.all([
+  const [allClicks, evo, connected, artax] = await Promise.all([
     listWhatsAppClicksSince(sinceMs),
     fetchMessagesSince(sinceMs),
+    isInstanceConnected(),
     scanArtaxBookings(sinceMs, artaxPagesFor(days)),
   ]);
   const clicks = allClicks.filter((c) => !isTestClick(c));
@@ -308,7 +310,8 @@ async function generate(days: number): Promise<WhatsAppReport> {
     reservas_por_canal,
     reservas_plataforma_por_variante,
     completo: {
-      evolution: evo.complete,
+      // Instância desconectada = mensagens recentes faltando, mesmo com a leitura completa.
+      evolution: evo.complete && connected,
       artax: artax.complete,
       valores: detailIds.length <= MAX_DETAILS,
     },

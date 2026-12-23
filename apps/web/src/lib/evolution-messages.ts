@@ -131,6 +131,28 @@ export class EvolutionError extends Error {
   override name = 'EvolutionError';
 }
 
+const ConnectionSchema = z.object({ instance: z.object({ state: z.string() }) });
+
+/**
+ * O celular do hotel está vinculado à instância? Desvinculado, a Evolution continua
+ * devolvendo o histórico antigo com HTTP 200, e o vazio parece "nenhuma conversa"
+ * (23/11 a 23/12/2026). Na dúvida responde false: melhor avisar à toa do que esconder a queda.
+ */
+export async function isInstanceConnected(): Promise<boolean> {
+  try {
+    const res = await fetch(`${EVOLUTION_URL}/instance/connectionState/${EVOLUTION_INSTANCE}`, {
+      headers: { apikey: EVOLUTION_TOKEN },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      cache: 'no-store',
+    });
+    if (!res.ok) throw new EvolutionError(`connectionState HTTP ${res.status}`);
+    return ConnectionSchema.parse(await res.json()).instance.state === 'open';
+  } catch (err) {
+    console.error('[evolution] estado da conexão indisponível:', err);
+    return false;
+  }
+}
+
 /** Mensagens a partir de `sinceMs`, em ordem cronológica. `complete=false` se bateu o teto. */
 export async function fetchMessagesSince(
   sinceMs: number
